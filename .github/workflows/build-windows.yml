@@ -123,12 +123,15 @@ jobs:
           V=0.14.8597
           SHA=7fee5c67c4f451f0542c0d6a3b12e91e99b15faf363fbf8b98ad84bac17ddfa2
           mkdir -p vendor/libredwg/bin
+          # Python, not unzip: the runner's Git Bash no longer has it.
+          extraer() {   # zip, carpeta dentro del zip
+            python -c "import sys, zipfile, pathlib; z = zipfile.ZipFile(sys.argv[1]); [pathlib.Path('vendor/libredwg/bin', n).write_bytes(z.read(sys.argv[2] + n)) for n in ('dwg2dxf.exe', 'libredwg-0.dll', 'libiconv-2.dll')]" "$1" "$2"
+          }
           if curl -fsSL -o "$RUNNER_TEMP/ldwg.zip" \
             "https://github.com/LibreDWG/libredwg/releases/download/$V/libredwg-$V-win64.zip"
           then
             echo "$SHA  $RUNNER_TEMP/ldwg.zip" | sha256sum -c -
-            unzip -j -o "$RUNNER_TEMP/ldwg.zip" dwg2dxf.exe libredwg-0.dll libiconv-2.dll \
-              -d vendor/libredwg/bin
+            extraer "$RUNNER_TEMP/ldwg.zip" ""
           else
             # LibreDWG removed that nightly (404 since 2026-12). The fork's
             # previous build carries the same three files, taken from the zip
@@ -136,9 +139,7 @@ jobs:
             echo "::warning::LibreDWG $V no longer published: reusing the files of the fork's previous build"
             curl -fsSL -o "$RUNNER_TEMP/prev.zip" \
               "https://github.com/chems/ingetrazo/releases/download/mcp-agent-latest/ingetrazo-windows.zip"
-            D=ingetrazo/_internal/vendor/libredwg/bin
-            unzip -j -o "$RUNNER_TEMP/prev.zip" "$D/dwg2dxf.exe" "$D/libredwg-0.dll" "$D/libiconv-2.dll" \
-              -d vendor/libredwg/bin
+            extraer "$RUNNER_TEMP/prev.zip" ingetrazo/_internal/vendor/libredwg/bin/
           fi
           (cd vendor/libredwg/bin && sha256sum -c - <<'SUMS'
           f4c807420421136fd2b7ef82af0f83eb97529a21d804f9591773e59ca15f101e  dwg2dxf.exe
