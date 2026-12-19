@@ -122,12 +122,30 @@ jobs:
           set -e
           V=0.14.8597
           SHA=7fee5c67c4f451f0542c0d6a3b12e91e99b15faf363fbf8b98ad84bac17ddfa2
-          curl -fsSL -o "$RUNNER_TEMP/ldwg.zip" \
-            "https://github.com/LibreDWG/libredwg/releases/download/$V/libredwg-$V-win64.zip"
-          echo "$SHA  $RUNNER_TEMP/ldwg.zip" | sha256sum -c -
           mkdir -p vendor/libredwg/bin
-          unzip -j -o "$RUNNER_TEMP/ldwg.zip" dwg2dxf.exe libredwg-0.dll libiconv-2.dll \
-            -d vendor/libredwg/bin
+          if curl -fsSL -o "$RUNNER_TEMP/ldwg.zip" \
+            "https://github.com/LibreDWG/libredwg/releases/download/$V/libredwg-$V-win64.zip"
+          then
+            echo "$SHA  $RUNNER_TEMP/ldwg.zip" | sha256sum -c -
+            unzip -j -o "$RUNNER_TEMP/ldwg.zip" dwg2dxf.exe libredwg-0.dll libiconv-2.dll \
+              -d vendor/libredwg/bin
+          else
+            # LibreDWG removed that nightly (404 since 2026-12). The fork's
+            # previous build carries the same three files, taken from the zip
+            # when its hash above still checked out (run of 2026-11-22).
+            echo "::warning::LibreDWG $V no longer published: reusing the files of the fork's previous build"
+            curl -fsSL -o "$RUNNER_TEMP/prev.zip" \
+              "https://github.com/chems/ingetrazo/releases/download/mcp-agent-latest/ingetrazo-windows.zip"
+            D=ingetrazo/_internal/vendor/libredwg/bin
+            unzip -j -o "$RUNNER_TEMP/prev.zip" "$D/dwg2dxf.exe" "$D/libredwg-0.dll" "$D/libiconv-2.dll" \
+              -d vendor/libredwg/bin
+          fi
+          (cd vendor/libredwg/bin && sha256sum -c - <<'SUMS'
+          f4c807420421136fd2b7ef82af0f83eb97529a21d804f9591773e59ca15f101e  dwg2dxf.exe
+          714824c125630b6d542668d379720298df36ca2d835e938ed94ff369aba5aeda  libredwg-0.dll
+          ff31fa811f9c07cc7fdaa68c9e8bca3a7b4fdf6e0a079a58175ea58ba139c7ae  libiconv-2.dll
+          SUMS
+          )
           ls -la vendor/libredwg/bin
 
       - name: Compilar con PyInstaller
