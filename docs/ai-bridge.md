@@ -84,8 +84,12 @@ cuerpo nunca llega a leerse. Aun así, **detén el puente cuando no lo uses**.
 | `screenshot` | Renderiza el viewport real — el agente mira e itera. |
 | `undo` / `redo` | La historia de siempre. |
 
-Sin el puente encendido, las tools responden con el aviso de cómo
-encenderlo. El servidor acepta un cliente a la vez y nunca escucha fuera
+En Windows (fork mcp-agent), si nadie responde, `ingetrazo-mcp.exe` abre el
+`ingetrazo.exe` que tiene al lado con `--ai-bridge` — la ventana aparece con
+el puente encendido — y espera hasta 60 s (`INGETRAZO_LAUNCH_TIMEOUT`).
+`INGETRAZO_AI_LAUNCH=0` lo desactiva, y un puente detenido a mano no se
+vuelve a encender solo. En los demás casos, sin el puente encendido, las
+tools responden con el aviso de cómo encenderlo. El servidor acepta un cliente a la vez y nunca escucha fuera
 de localhost.
 
 ## Asistente IA (dentro de la app)

@@ -32,6 +32,16 @@ Rien de ceci n'est publié sur le dépôt d'origine.
   spots du rendu Blender, stockées comme le fait le panneau Rendu (visibles
   dedans, enregistrées dans le document, annulables).
 
+- **Ouverture automatique (2026-12-19)** : si la passerelle ne répond pas,
+  `ingetrazo-mcp.exe` ouvre l'`ingetrazo.exe` placé à côté de lui avec la
+  nouvelle option `--ai-bridge` (fenêtre visible, passerelle démarrée, pas
+  de question sur les unités) et l'attend 60 s au plus. Une fenêtre du fork
+  déjà ouverte est réutilisée ; un autre IngeTrazo installé ne prend plus la
+  place du fork ; une passerelle arrêtée à la main le reste.
+  `INGETRAZO_AI_LAUNCH=0` désactive l'ouverture. Le client libère la
+  passerelle après chaque appel (plusieurs conversations) et ne renvoie
+  jamais une requête restée sans réponse.
+
 - **Lot 2 — composants et modèles 3D** :
   - `search_components(query, category, size_cm)` : la bibliothèque en
     ligne d'IngeTrazo (≈ 1 500 modèles Sweet Home 3D, noms en espagnol et

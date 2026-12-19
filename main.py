@@ -461,6 +461,98 @@ def _run_mcp_server() -> int:
     return 0
 
 
+# ``ingetrazo --ai-bridge``: the MCP client (scripts/ingetrazo_mcp.py) opens
+# the app with the AI bridge on. A window of THIS build that is already open
+# gets the request over a socket of its own: the single-instance one is
+# shared with any other IngeTrazo installed on the machine, which would
+# swallow the launch and have no bridge to show for it.
+AI_BRIDGE_FLAG = "--ai-bridge"
+_BRIDGE_SOCKET = "ingetrazo-ai-bridge-request"
+#: Exit code: the window is open, but its user switched the bridge off.
+BRIDGE_OFF_EXIT = 4
+#: How long a window already open may take to answer (s).
+BRIDGE_ANSWER_S = 30.0
+
+
+def _ask_open_window_for_bridge(name: str = _BRIDGE_SOCKET) -> str | None:
+    """Ask the window already open for its bridge: ``"ok"``, ``"off"`` (its
+    user switched it off), or None when no window is open. One that is
+    open but busy (a big model coming in) is waited for, never doubled by a
+    second window; still busy at the end, it counts as ``"ok"`` and the MCP
+    client goes on waiting for the port."""
+    import time
+    from PySide6.QtNetwork import QLocalSocket
+    deadline = time.monotonic() + BRIDGE_ANSWER_S
+    while True:
+        probe = QLocalSocket()
+        probe.connectToServer(name)
+        if probe.waitForConnected(500):
+            break
+        if probe.error() in (QLocalSocket.ServerNotFoundError,
+                             QLocalSocket.ConnectionRefusedError):
+            return None
+        if time.monotonic() > deadline:
+            return "ok"
+        time.sleep(0.1)
+    probe.write(b"bridge\n")
+    probe.flush()
+    probe.waitForBytesWritten(300)
+    left = max(1.0, deadline - time.monotonic())
+    probe.waitForReadyRead(int(left * 1000))
+    reply = bytes(probe.readAll()).decode("ascii", "replace").strip()
+    probe.disconnectFromServer()
+    return "off" if reply == "off" else "ok"
+
+
+def _serve_bridge_requests(window, name: str = _BRIDGE_SOCKET):
+    """The other end of :func:`_ask_open_window_for_bridge`."""
+    from PySide6.QtNetwork import QLocalServer
+    from plugins.ai_bridge import request_bridge
+    server = QLocalServer()
+    server.setSocketOptions(QLocalServer.UserAccessOption)
+    QLocalServer.removeServer(name)
+    if not server.listen(name):
+        return None
+
+    def on_request():
+        conn = server.nextPendingConnection()
+        if conn is None:
+            return
+        if conn.waitForReadyRead(300):
+            conn.readAll()
+        on = request_bridge(window)
+        conn.write(b"ok\n" if on else b"off\n")
+        conn.flush()
+        conn.waitForBytesWritten(300)
+        conn.disconnectFromServer()
+        if on:
+            _bring_to_front(window)
+
+    server.newConnection.connect(on_request)
+    return server
+
+
+def _bring_to_front(window) -> None:
+    """Show the window above the others WITHOUT taking the keyboard: the
+    user is typing in the chat that asked for it."""
+    if window.isMinimized():
+        window.showNormal()
+    if sys.platform != "win32":
+        window.raise_()
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        place = ctypes.windll.user32.SetWindowPos
+        place.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 \
+            + [wintypes.UINT]
+        for above in (-1, -2):      # HWND_TOPMOST, then HWND_NOTOPMOST
+            place(int(window.winId()), above, 0, 0, 0, 0,
+                  0x0001 | 0x0002 | 0x0010)   # NOSIZE | NOMOVE | NOACTIVATE
+    except (OSError, AttributeError):
+        window.raise_()
+
+
 # The command line that works without a window: ``-p`` (or any of the
 # others) in argv switches to it; anything else is the GUI's, as before.
 _CLI_FLAGS = frozenset({"-i", "--input-file", "-o", "--output-file",
@@ -669,6 +761,12 @@ def main() -> int:
     # says so below); --python-engine does it for one run.
     from core import _native
     engine_fell_back = _native.start_guard(sys.argv[1:])
+    ai_bridge = AI_BRIDGE_FLAG in sys.argv[1:]
+    if ai_bridge:
+        answer = _ask_open_window_for_bridge()
+        if answer is not None:
+            _native.start_ok()
+            return 0 if answer == "ok" else BRIDGE_OFF_EXIT
     # The extensions' setup waits until the window is on screen (#440).
     window = MainWindow(defer_extensions=True)
     # From here on, a FileOpen Apple Event (macOS double-click / Open With,
@@ -690,7 +788,7 @@ def main() -> int:
     # new window never appears (issue #76).
     new_window = "--new-window" in sys.argv[1:]
     args = [a for a in sys.argv[1:]
-            if a not in ("--new-window", _native.FLAG)]
+            if a not in ("--new-window", AI_BRIDGE_FLAG, _native.FLAG)]
     arg = args[0] if args else ""
     if not arg and app.pending_open_path is not None:
         # A cold macOS launch by double-click: no argv, the path arrived as
@@ -698,6 +796,13 @@ def main() -> int:
         arg = str(app.pending_open_path)
         app.pending_open_path = None
     probe = QLocalSocket()
+    if ai_bridge and not new_window:
+        # No window of this build is open (asked above), so whoever holds
+        # the socket is another IngeTrazo: leave it alone, and open ours.
+        probe.connectToServer(_SOCKET)
+        new_window = probe.waitForConnected(200)
+        probe.disconnectFromServer()
+        probe = QLocalSocket()
     if not new_window:
         probe.connectToServer(_SOCKET)
     if not new_window and probe.waitForConnected(200):
@@ -755,6 +860,9 @@ def main() -> int:
         # the next launch.
         app.aboutToQuit.connect(lambda: QLocalServer.removeServer(_SOCKET))
 
+    if ai_bridge or not new_window:
+        app._bridge_request_server = _serve_bridge_requests(window)
+
     window.show()
     from PySide6.QtCore import QTimer
 
@@ -785,6 +893,10 @@ def main() -> int:
         # association's double-click hands it as argv[1]): an extension may
         # register the opener for its own file type.
         window.load_extensions()
+        if ai_bridge or getattr(window, "_ai_bridge_wanted", False):
+            from plugins.ai_bridge import request_bridge
+            request_bridge(window)
+            _bring_to_front(window)
         if arg:
             doc = Path(arg)
             if doc.exists():
@@ -799,7 +911,9 @@ def main() -> int:
         # it: the load lets events through to move its bar, the question
         # came up in the middle of it, and the document stayed frozen at
         # 5 % behind it, the view blank, until it was answered.
-        QTimer.singleShot(0, window.offer_units_at_start)
+        # Not when an agent opened the window: nobody asked to be asked.
+        if not ai_bridge:
+            QTimer.singleShot(0, window.offer_units_at_start)
         QTimer.singleShot(4000, window.check_updates_quietly)
 
     QTimer.singleShot(0, _after_first_frame)

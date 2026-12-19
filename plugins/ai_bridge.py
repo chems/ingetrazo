@@ -626,6 +626,7 @@ class BridgeSection(QWidget):
         super().__init__(parent)
         from views.documents import live_viewport
         self._live_viewport = live_viewport(viewport)
+        self.stopped_by_user = False
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 0, 4, 4)
         self.section = FoldSection(tr("AI bridge (MCP)"), "ia/open_bridge",
@@ -661,6 +662,7 @@ class BridgeSection(QWidget):
         bridge = _bridge_of(self._viewport)
         if bridge.running:
             return True
+        self.stopped_by_user = False
         try:
             port = bridge.start()
         except OSError as exc:
@@ -682,6 +684,9 @@ class BridgeSection(QWidget):
         self._refresh()
 
     def toggle(self) -> None:
+        # Switched off BY HAND: an agent's call does not switch it on again
+        # (request_bridge); only the user does.
+        self.stopped_by_user = self.running
         if self.running:
             self.stop()
         else:
@@ -710,6 +715,21 @@ class BridgeSection(QWidget):
         from PySide6.QtWidgets import QApplication
         QApplication.clipboard().setText(self._text.toPlainText())
         self._viewport.flash_status(tr("Copied"))
+
+
+def request_bridge(window) -> bool:
+    """Turn the bridge on for ``ingetrazo --ai-bridge`` (the MCP client
+    opening the app), with no click. False when the user switched it off by
+    hand in this window. Before the extensions are up it only notes the
+    wish; main() calls again once they are."""
+    section = getattr(window, "_ai_bridge_section", None)
+    if section is None:
+        window._ai_bridge_wanted = True
+        return True
+    if section.stopped_by_user:
+        return False
+    section.start()
+    return True
 
 
 def setup(app) -> None:

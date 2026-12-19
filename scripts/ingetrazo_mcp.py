@@ -18,6 +18,12 @@ render (Blender, waited for), set_sun, sun, import_dxf, paint, add_light,
 list_lights, remove_light, search_components, insert_component, import_model. Every mutation goes through IngeTrazo's command engine — the
 hermeticity guard validates the agent's recipes, and Ctrl+Z always works.
 
+The app need not be open: a call that finds no bridge starts the
+``ingetrazo.exe`` beside this program with ``--ai-bridge`` (its window
+opens with the bridge on) and waits for it, as CADCraft's ``--launch``
+does. ``INGETRAZO_AI_LAUNCH=0`` turns that off. Each call uses its own
+connection, so several clients can take turns on the one bridge.
+
 Text is UTF-8 both ways, whatever the console code page: on Windows a
 piped stdin was decoded as cp1252, and «allège» reached the app as
 «allÃ¨ge».
@@ -29,6 +35,7 @@ import io
 import json
 import os
 import socket
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -389,39 +396,128 @@ TOOLS = [
     },
 ]
 
-_sock: socket.socket | None = None
 _req_id = 0
+#: Set when a call had to open the app: the reply says so, because the
+#: document is then a new, empty one.
+_opened_app = False
+
+#: How long the app may take to open and turn its bridge on (s).
+LAUNCH_TIMEOUT_S = float(os.environ.get("INGETRAZO_LAUNCH_TIMEOUT", 60.0))
+LAUNCH_POLL_S = 0.5
+#: ``ingetrazo --ai-bridge`` ends with this when the running window's user
+#: switched the bridge off by hand (main.py, BRIDGE_OFF_EXIT).
+BRIDGE_OFF_EXIT = 4
+
+
+class _LaunchError(OSError):
+    """The app could not be opened; the message is for the user."""
+
+
+def _launch_command() -> list[str] | None:
+    """How to open the app with its bridge on, or None when this client
+    must not or cannot: switched off, a bridge on another machine, or not
+    the packaged Windows program (its app is the exe beside it)."""
+    if os.environ.get("INGETRAZO_AI_LAUNCH", "").strip() == "0":
+        return None
+    if HOST not in ("127.0.0.1", "localhost"):
+        return None
+    if sys.platform != "win32" or not getattr(sys, "frozen", False):
+        return None
+    exe = Path(sys.executable).with_name("ingetrazo.exe")
+    return [str(exe), "--ai-bridge"] if exe.is_file() else None
+
+
+def _spawn(command: list[str]) -> subprocess.Popen:
+    """Start the app on its own: no console, none of our pipes (the MCP
+    client reads them), and alive after this program ends."""
+    env = dict(os.environ)
+    # A PyInstaller program starting another: the child is not our worker.
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+    kw = dict(stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+              stderr=subprocess.DEVNULL, close_fds=True, env=env,
+              cwd=str(Path(command[0]).parent))
+    if sys.platform != "win32":
+        return subprocess.Popen(command, start_new_session=True, **kw)
+    flags = (subprocess.DETACHED_PROCESS
+             | subprocess.CREATE_NEW_PROCESS_GROUP)
+    try:
+        return subprocess.Popen(
+            command, creationflags=flags
+            | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kw)
+    except OSError:             # the client's job does not let go of children
+        return subprocess.Popen(command, creationflags=flags, **kw)
+
+
+def _open_socket() -> socket.socket:
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(180.0)
+    try:
+        s.connect((HOST, PORT))
+    except OSError:
+        s.close()
+        raise
+    return s
+
+
+def _connect() -> socket.socket:
+    """A connection to the bridge, opening the app when nothing answers."""
+    global _opened_app
+    try:
+        return _open_socket()
+    except OSError:
+        command = _launch_command()
+        if command is None:
+            raise
+    try:
+        proc = _spawn(command)
+    except OSError as exc:
+        raise _LaunchError(f"IngeTrazo could not be opened "
+                           f"({command[0]}): {exc}") from exc
+    deadline = time.monotonic() + LAUNCH_TIMEOUT_S
+    while True:
+        code = proc.poll()
+        if code == BRIDGE_OFF_EXIT:
+            raise _LaunchError(
+                "IngeTrazo is open and its user switched the AI bridge off. "
+                "Ask them to switch it on again: AI tab of the side tray > "
+                "Start bridge.")
+        # 0 = a window was already open and took the request over.
+        if code:
+            raise _LaunchError(f"IngeTrazo closed while starting "
+                               f"(exit code {code}).")
+        try:
+            s = _open_socket()
+        except OSError:
+            if time.monotonic() > deadline:
+                raise _LaunchError(
+                    "IngeTrazo was started but its AI bridge did not answer "
+                    "on %s:%d within %d s. Look at its window: a question "
+                    "may be waiting there." % (HOST, PORT, LAUNCH_TIMEOUT_S)
+                ) from None
+            time.sleep(LAUNCH_POLL_S)
+            continue
+        if code is None:
+            _opened_app = True
+        return s
 
 
 def _bridge(tool: str, args: dict) -> dict:
-    """One request to the in-app bridge (reconnecting once if it dropped)."""
-    global _sock, _req_id
-    for attempt in (0, 1):
-        if _sock is None:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            s.settimeout(180.0)
-            s.connect((HOST, PORT))
-            _sock = s
+    """One request to the in-app bridge, on a connection of its own: the
+    bridge serves one client at a time, and a connection kept open between
+    calls locked every other conversation out. Never sent twice: a request
+    whose reply was lost may have run."""
+    global _req_id
+    with _connect() as s:
         _req_id += 1
-        try:
-            _sock.sendall((json.dumps(
-                {"id": _req_id, "tool": tool, "args": args}) + "\n").encode())
-            buf = b""
-            while b"\n" not in buf:
-                chunk = _sock.recv(65536)
-                if not chunk:
-                    raise OSError("bridge closed the connection")
-                buf += chunk
-            return json.loads(buf.split(b"\n", 1)[0])
-        except OSError:
-            try:
-                _sock.close()
-            except OSError:
-                pass
-            _sock = None
-            if attempt:
-                raise
-    raise OSError("unreachable")
+        s.sendall((json.dumps(
+            {"id": _req_id, "tool": tool, "args": args}) + "\n").encode())
+        buf = b""
+        while b"\n" not in buf:
+            chunk = s.recv(65536)
+            if not chunk:
+                raise OSError("bridge closed the connection")
+            buf += chunk
+        return json.loads(buf.split(b"\n", 1)[0])
 
 
 def _tool_result(text: str, is_error: bool = False) -> dict:
@@ -461,10 +557,24 @@ def _render(args: dict) -> dict:
 
 
 def _call(name: str, args: dict) -> dict:
+    """One tool call; says so when it had to open the app for it."""
+    global _opened_app
+    _opened_app = False
+    result = _call_tool(name, args)
+    if _opened_app:
+        result["content"].append({"type": "text", "text":
+            "(IngeTrazo was not open: its window has just been opened, with "
+            "a new, empty document. Use open to load a file.)"})
+    return result
+
+
+def _call_tool(name: str, args: dict) -> dict:
     try:
         if name == "render":
             return _render(args)
         reply = _bridge(name, args)
+    except _LaunchError as exc:
+        return _tool_result(str(exc), is_error=True)
     except OSError as exc:
         return _tool_result(
             "Cannot reach IngeTrazo's AI bridge on %s:%d (%s). "
@@ -516,7 +626,7 @@ def handle(msg: dict) -> dict | None:
         return {"jsonrpc": "2.0", "id": msg_id, "result": {
             "protocolVersion": PROTOCOL,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "ingetrazo", "version": "1.1.0-mcp-agent"},
+            "serverInfo": {"name": "ingetrazo", "version": "1.2.0-mcp-agent"},
             "instructions": INSTRUCTIONS,
         }}
     if method == "tools/list":
