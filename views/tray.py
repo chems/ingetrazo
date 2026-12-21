@@ -319,6 +319,7 @@ class FlowLayout(QLayout):
     def addItem(self, item) -> None:            # noqa: N802 — Qt override
         self._items.append(item)
         self._hfw = None
+        self._min = None
 
     def addWidget(self, w, *_grid_pos) -> None:  # noqa: N802 — Qt override
         super().addWidget(w)
@@ -334,10 +335,12 @@ class FlowLayout(QLayout):
 
     def takeAt(self, index: int):               # noqa: N802
         self._hfw = None
+        self._min = None
         return self._items.pop(index) if 0 <= index < len(self._items) else None
 
     def invalidate(self) -> None:               # noqa: N802 — Qt override
         self._hfw = None
+        self._min = None
         super().invalidate()
 
     def expandingDirections(self):              # noqa: N802
@@ -365,11 +368,17 @@ class FlowLayout(QLayout):
         return self.minimumSize()
 
     def minimumSize(self):                      # noqa: N802
+        # Kept like heightForWidth: Qt asks again and again while the tray
+        # settles, and each answer read every item.
+        hit = getattr(self, "_min", None)
+        if hit is not None:
+            return QSize(hit)
         size = QSize()
         for item in self._items:
             size = size.expandedTo(item.minimumSize())
         m = self.contentsMargins()
-        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
+        self._min = size + QSize(m.left() + m.right(), m.top() + m.bottom())
+        return QSize(self._min)
 
     def columns_at(self, width: int) -> int:
         """How many items the first row holds at ``width`` (for tests)."""
@@ -2031,6 +2040,11 @@ class MaterialsPanel(QWidget):
     """Swatch palette: pick a colour/texture to paint with."""
 
     COLS = 5
+    #: The most colour swatches «In model» shows (fork mcp-agent). A model
+    #: built by scripts wore 6 689 colours: one button each froze the
+    #: window for minutes at every open. Named materials come first, the
+    #: rest are counted under the grid; textures are always all shown.
+    MAX_COLOR_SWATCHES = 240
 
     def showEvent(self, ev) -> None:
         super().showEvent(ev)
@@ -2204,6 +2218,10 @@ class MaterialsPanel(QWidget):
         root.addWidget(self._heading(tr("In model")))
         self._in_model_grid = FlowLayout(spacing=2)
         root.addLayout(self._in_model_grid)
+        self._in_model_more = QLabel()
+        self._in_model_more.setWordWrap(True)
+        self._in_model_more.hide()
+        root.addWidget(self._in_model_more)
 
         root.addWidget(self._heading(tr("Library")))
         self._fill_library_categories(root)
@@ -2505,7 +2523,16 @@ class MaterialsPanel(QWidget):
                 w.setParent(None)
                 w.deleteLater()
         i = 0
-        for col in colors.values():
+        shown = list(colors.values())
+        hidden = len(shown) - self.MAX_COLOR_SWATCHES
+        if hidden > 0:
+            shown.sort(key=lambda c: names.get(("c", tuple(c))) is None)
+            shown = shown[:self.MAX_COLOR_SWATCHES]
+            self._in_model_more.setText(tr(
+                "…and {n} more colours in the model (not listed).",
+                n=hidden))
+        self._in_model_more.setVisible(hidden > 0)
+        for col in shown:
             # A named material shows its NAME (the registry identity the
             # .skp import now preserves); an anonymous paint stays "Color".
             name = names.get(("c", tuple(col)))

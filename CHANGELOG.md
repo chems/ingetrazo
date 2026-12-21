@@ -42,6 +42,15 @@ Rien de ceci n'est publié sur le dépôt d'origine.
   passerelle après chaque appel (plusieurs conversations) et ne renvoie
   jamais une requête restée sans réponse.
 
+- **Maquettes aux milliers de couleurs (2026-12-21)** : la liste « Dans le
+  modèle » du panneau Matières créait une pastille par couleur (6 689 sur
+  une maquette générée par scripts) et figeait la fenêtre plusieurs minutes
+  à chaque ouverture. Elle montre au plus 240 couleurs, les matières
+  nommées d'abord, et compte les autres ; la mise en page des pastilles
+  garde sa taille minimale. Même maquette : 11 s à l'ouverture, ~50 ms par
+  image. Un appel de la passerelle reçu pendant l'ouverture d'un document
+  est refusé au lieu de s'exécuter au milieu du chargement.
+
 - **Lot 2 — composants et modèles 3D** :
   - `search_components(query, category, size_cm)` : la bibliothèque en
     ligne d'IngeTrazo (≈ 1 500 modèles Sweet Home 3D, noms en espagnol et

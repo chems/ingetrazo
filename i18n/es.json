@@ -718,6 +718,7 @@
  "Imported {n} feature(s) from {name}": "Importadas {n} entidad(es) de {name}",
  "Importing {name}…": "Importando {name}…",
  "In model": "En el modelo",
+ "…and {n} more colours in the model (not listed).": "…y {n} colores más en el modelo (no listados).",
  "Recent": "Recientes",
  "Inches": "Pulgadas",
  "IngeTrazo auto-saves (*.igz)": "Auto-guardados de IngeTrazo (*.igz)",

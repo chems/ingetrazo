@@ -215,6 +215,15 @@ class _Bridge(QObject):
                             "IngeTrazo is still running the previous call"}
             job["done"].set()
             return
+        if getattr(self.parent(), "_open_in_progress", False):
+            # The window is opening a document and its progress bar let this
+            # call in (fork mcp-agent): run now, it would read or change a
+            # model half loaded — query_model alone built every group.
+            job["reply"] = {"id": req.get("id"), "ok": False, "error":
+                            "IngeTrazo is opening a document: wait a few "
+                            "seconds and call again"}
+            job["done"].set()
+            return
         self._busy = True
         from PySide6.QtWidgets import QApplication
         guard = _NoDialogs()

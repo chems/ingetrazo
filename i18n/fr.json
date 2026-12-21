@@ -719,6 +719,7 @@
  "Imported {n} feature(s) from {name}": "{n} entité(s) importée(s) depuis {name}",
  "Importing {name}…": "Import de {name}…",
  "In model": "Dans le modèle",
+ "…and {n} more colours in the model (not listed).": "…et {n} autres couleurs dans le modèle (non listées).",
  "Inches": "Pouces",
  "IngeTrazo auto-saves (*.igz)": "Sauvegardes automatiques d'IngeTrazo (*.igz)",
  "IngeTrazo document (*.igz);;All files (*)": "Document IngeTrazo (*.igz);;Tous les fichiers (*)",
